@@ -1,40 +1,39 @@
-# Nexcruit product pilot
+# Nexcruit HRMS
 
-From the repository root, run:
+Nexcruit serves its public guided demo, authenticated product and API from one
+FastAPI service. The older Freelancing AI app remains in the repo for reference.
 
-```sh
-NEXCRUIT_DB=/tmp/nexcruit-product.sqlite3 python3 nexcruit-product/server.py
-```
+## Run locally
 
-Open http://127.0.0.1:8766/. The guided demo runs in the browser using fictional data.
-The product workspace at `/product/` creates accounts and stores each user's
-application records, hiring stages, onboarding progress, and latest performance
-check-in in SQLite. Use internal references and synthetic records for this pilot.
-
-## Package the pilot
+From the repository root:
 
 ```sh
-docker build -f nexcruit-product/Dockerfile -t nexcruit-pilot .
-docker run --rm -p 127.0.0.1:8766:8766 -v nexcruit-data:/data nexcruit-pilot
+python3 -m venv .venv
+.venv/bin/pip install -r nexcruit-product/requirements.txt
+.venv/bin/uvicorn server:app --app-dir nexcruit-product --port 8766
 ```
 
-Run this single-instance pilot behind a TLS reverse proxy and mount a persistent
-volume at `/data`. Set `NEXCRUIT_HTTPS=1` when serving it over HTTPS. The static
-Netlify deploy cannot run this process or persist its SQLite database. Public
-production operation needs an application server, authentication rate limits,
-account recovery, backup and restore, and organisation-level permissions.
+Open http://127.0.0.1:8766/. Create separate accounts for a job seeker,
+interviewee, interviewer and hiring expert. Publish a role with mission,
+goal and skills. Apply, schedule and confirm an interview, submit an evaluation,
+and record a hiring decision. The resulting employee record tracks onboarding
+and check-in history.
 
-## Role workflow
+The brief shows whether a required skill is explicitly mentioned in the
+application, plus prompts for human verification. External AI inference, mail,
+calendar, video, background checks and predictive HR features are outside this
+release.
 
-Create separate test accounts for a job seeker, an interviewee, an interviewer,
-and a hiring expert. The hiring expert publishes a job. Job seekers and
-interviewees can apply and see their own application status. The hiring expert
-assigns a registered interviewer and enters the proposed interview time. The
-candidate confirms the time in the workspace, and the assigned interviewer
-records feedback. The hiring expert records the final decision and manages
-onboarding and the latest check-in for hired applicants.
+## Launch on Render
 
-Workspace invitations and confirmations are stored in the application. Email,
-calendar invitations, and video meetings require integrations. Pilot users
-choose their role on registration. A production tenant must provision staff
-roles and enforce organisation membership before enabling public registration.
+Create a Blueprint from this repository's `feature/hrms-ai-demo` branch.
+The root `render.yaml` builds the FastAPI container, sets the health check at
+`/health`, and mounts the persistent SQLite directory at `/data`. Render's
+generated `NEXCRUIT_STAFF_KEY` is in the service's Environment settings.
+Distribute it privately to staff enrolling as interviewers or hiring experts.
+Keep one service instance with its disk. Use SQLite's online backup API to export
+a consistent database backup and confirm restoration before using real records.
+
+The public demo uses fictional data. Use synthetic accounts and candidate
+records for release validation. Public deployment on a connected Render
+workspace requires a paid plan that supports a persistent disk.

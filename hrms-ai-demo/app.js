@@ -67,29 +67,7 @@ const clean=v=>String(v||'').trim();
 let state;
 let toastTimeout;
 const params = new URLSearchParams(location.search);
-const workspaceMode = params.get('mode') === 'workspace';
-const storageKey = 'nexcruit.workspace.v1';
 const contextFields = ['companyName','department','mission','values','priority','roleTitle','ninetyDays','managerOutcome'];
-
-function readWorkspace() {
- if (!workspaceMode) return null;
- try {
-  const saved = JSON.parse(localStorage.getItem(storageKey));
-  return saved && Object.hasOwn(SCENARIOS, saved.state?.scenario) && Array.isArray(saved.state?.candidates) && saved.fields ? saved : null;
- } catch {
-  return null;
- }
-}
-
-function saveWorkspace() {
- if (!workspaceMode) return;
- try {
-  const fields = Object.fromEntries(contextFields.map(id => [id, $(id).value]));
-  localStorage.setItem(storageKey, JSON.stringify({ state, fields }));
- } catch {
-  $('workspaceStorage').textContent = 'Browser storage is unavailable. Changes last until you refresh.';
- }
-}
 
 function reset(scenario='data',say=false){
  const cfg=SCENARIOS[scenario]||SCENARIOS.data;
@@ -100,7 +78,7 @@ function reset(scenario='data',say=false){
  if(location.protocol==='https:'||location.protocol==='http:'){const u=new URL(location.href);u.searchParams.set('scenario',scenario);history.replaceState(null,'',u.pathname+u.search+u.hash);}
  $('portalConsent').checked=false;
  renderSliders();renderContext();openStep('context');updateHeroPreview();
- saveWorkspace();
+
  if(say)toast('Demo reset with fictional sample data.');
 }
 
@@ -124,7 +102,7 @@ function questionsFor(c){
 }
 function renderSliders(){let skills=SCENARIOS[state.scenario].skills;
  $('skillSliders').innerHTML=skills.map((x,i)=>`<div class="skill-entry"><label for="skill-${i}">${esc(x)}</label><input id="skill-${i}" type="range" min="0" max="50" step="1" value="${state.weights[i]}" data-index="${i}" aria-label="Priority weight for ${esc(x)}"><output id="weight-${i}">${state.weights[i]}</output></div>`).join('');
- $('skillSliders').querySelectorAll('input').forEach(el=>el.addEventListener('input',()=>{let i=Number(el.dataset.index);state.weights[i]=Number(el.value);$('weight-'+i).textContent=el.value;updateWeights();saveWorkspace();}));
+ $('skillSliders').querySelectorAll('input').forEach(el=>el.addEventListener('input',()=>{let i=Number(el.dataset.index);state.weights[i]=Number(el.value);$('weight-'+i).textContent=el.value;updateWeights();}));
  updateWeights();
 }
 function updateWeights(){let n=state.weights.reduce((a,b)=>a+b,0);$('weightTotal').textContent=`${n} relative points${n?'':' · Set at least one weight'}`;
@@ -172,7 +150,7 @@ function renderBrief(){let c=getCandidate();if(!c)return;let cfg=SCENARIOS[state
 function renderPipeline(){let c=state.candidates;let counts={'Human review':0,'Invite to interview':0,'Request evidence':0,'On hold':0,'Hired':0,'Declined':0};c.forEach(p=>counts[p.stage]=(counts[p.stage]||0)+1);
  $('stageReview').textContent=counts['Human review'];$('stageInvite').textContent=counts['Invite to interview'];$('stageEvidence').textContent=counts['Request evidence'];$('stageOther').textContent=counts['On hold']+counts.Hired+counts.Declined;
  $('pipelineRows').innerHTML=c.map(p=>`<div class="pipeline-row"><span class="avatar">${esc(initials(p.name))}</span><div class="pinfo"><strong>${esc(p.name)}</strong><small>${esc(p.title)} · demo match ${score(p)??'—'}/100</small></div><select data-stage-candidate="${esc(p.id)}" aria-label="Stage for ${esc(p.name)}">${Object.keys(counts).map(s=>`<option value="${s}" ${s===p.stage?'selected':''}>${s}</option>`).join('')}</select></div>`).join('');
- $('pipelineRows').querySelectorAll('[data-stage-candidate]').forEach(sel=>sel.addEventListener('change',()=>{let p=getCandidate(sel.dataset.stageCandidate);p.stage=sel.value;if(p.stage==='Hired')registerEmployee(p);if(p.stage!=='Invite to interview')delete p.interviewSlot;renderPipeline();saveWorkspace();document.querySelector(`[data-stage-candidate="${p.id}"]`)?.focus();toast(`${p.name}'s demo stage changed to ${p.stage}.`);}));
+ $('pipelineRows').querySelectorAll('[data-stage-candidate]').forEach(sel=>sel.addEventListener('change',()=>{let p=getCandidate(sel.dataset.stageCandidate);p.stage=sel.value;if(p.stage==='Hired')registerEmployee(p);if(p.stage!=='Invite to interview')delete p.interviewSlot;renderPipeline();document.querySelector(`[data-stage-candidate="${p.id}"]`)?.focus();toast(`${p.name}'s demo stage changed to ${p.stage}.`);}));
  const invited = c.filter(candidate => candidate.stage === 'Invite to interview');
  const candidatePicker = $('interviewCandidate');
  const previousId = candidatePicker.value;
@@ -226,7 +204,7 @@ function addCandidate(e){e.preventDefault();let name=clean($('newName').value), 
  if(!name||!title||!evidence)return;
  let skills=SCENARIOS[state.scenario].skills.map((_,i)=>Number($('newSkill-'+i).value));
  let c={id:'custom'+(Date.now()),name,title,evidence:'User-created fictional profile: '+evidence+' (Values were entered manually in this demo; no facts have been verified.)',skills,stage:'Human review'};
- state.candidates.push(c);state.selected=c.id;state.portalSelected=c.id;saveWorkspace();closeModal();openStep('applicants');toast('Fictional profile added to the local demo.');}
+ state.candidates.push(c);state.selected=c.id;state.portalSelected=c.id;closeModal();openStep('applicants');toast('Fictional profile added to the local demo.');}
 function buildPrint(){let c=getCandidate();if(!c)return;let q=questionsFor(c), mission=clean($('mission').value), role=clean($('roleTitle').value);
  $('printArea').innerHTML=`<h1>Nexcruit · Executive Candidate Brief</h1><p><strong>Illustrative prototype · Not an employment decision or verified candidate assessment</strong></p><hr><p><b>Candidate:</b> ${esc(c.name)}<br><b>Role:</b> ${esc(role)}<br><b>Company:</b> ${esc(clean($('companyName').value))}<br><b>Team:</b> ${esc(clean($('department').value))}<br><b>Sample rubric alignment:</b> ${score(c)??'—'}/100</p><p>${esc(scoreRationale(c))}</p><p><b>Company mission:</b> ${esc(mission)}</p><p><b>Manager success criteria:</b> ${esc(clean($('managerOutcome').value))}</p><div class="print-cols"><section><h2>Sample strengths</h2><ul>${topStrengths(c).map(s=>`<li>${esc(s.name)} — ${s.value}/100 synthetic skill evidence</li>`).join('')}</ul></section><section><h2>Gaps to investigate</h2><ul>${rankedGaps(c).map(s=>`<li>${esc(s.name)} — ${gapDetails(s)}</li>`).join('')}</ul></section></div><h2>Contextual interview questions</h2><ol>${q.map(x=>`<li>${esc(x)}</li>`).join('')}</ol><h2>Evidence note</h2><p>${esc(c.evidence)}</p><p class="print-warning">DEMO ONLY — This brief is generated from fictional inputs and deterministic calculations. Professional identities and work histories were not checked. A human interviewer must assess real evidence and make the final decision.</p>`;
 }
@@ -312,7 +290,7 @@ $('onboardingTasks').addEventListener('change', event => {
  const employee = currentEmployee().employee;
  employee.tasks[Number(event.target.dataset.task)].done = event.target.checked;
  updateOnboardingProgress(employee);
- saveWorkspace();
+
 });
 
 $('checkinForm').addEventListener('submit', event => {
@@ -327,7 +305,7 @@ $('checkinForm').addEventListener('submit', event => {
  employee.goal = goal;
  employee.goalStatus = $('goalStatus').value;
  employee.checkins.unshift({ goal, status: employee.goalStatus, feedback });
- saveWorkspace();
+
  renderEmployeeWorkspace();
  toast('Sample check-in saved.');
 });
@@ -358,7 +336,7 @@ $('interviewForm').addEventListener('submit', event => {
  candidate.interviewSlot = slot;
  state.portalSelected = candidate.id;
  $('portalConsent').checked = false;
- saveWorkspace();
+
  toast(`Sample interview saved for ${candidate.name}.`);
 });
 
@@ -367,7 +345,7 @@ document.querySelectorAll('.step-nav').forEach(b=>b.addEventListener('click',()=
 $('nextStep').addEventListener('click',()=>{openStep($('nextStep').dataset.next);if(window.innerWidth<800)document.querySelector('.demo-shell').scrollIntoView({behavior:'smooth',block:'start'})});
 $('scenario').addEventListener('change',e=>{reset(e.target.value);toast('Scenario updated. All applicants are fictional sample data.');});
 $('resetDemo').addEventListener('click', () => {
- if (!workspaceMode || window.confirm('Replace this browser workspace with the initial sample records?')) reset(state.scenario, true);
+ reset(state.scenario, true);
 });
 $('shareScenario').addEventListener('click', async ()=>{
  const url=new URL(location.href);
@@ -377,7 +355,7 @@ $('shareScenario').addEventListener('click', async ()=>{
  try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(url.href);toast('Scenario link copied. It includes no candidate details.');}
  catch{window.prompt('Copy this public scenario link:',url.href);}
 });
-contextFields.forEach(id=>$(id).addEventListener('input',()=>{if(id==='values'||id==='companyName')renderContext();if(id==='roleTitle')updateHeroPreview();if(state.step==='brief')renderBrief();if(state.step==='portal')renderPortal();saveWorkspace()}));
+contextFields.forEach(id=>$(id).addEventListener('input',()=>{if(id==='values'||id==='companyName')renderContext();if(id==='roleTitle')updateHeroPreview();if(state.step==='brief')renderBrief();if(state.step==='portal')renderPortal()}));
 $('openSelectedBrief').addEventListener('click',()=>openStep('brief'));
 $('printReport').addEventListener('click',()=>{buildPrint();window.print()});
 $('portalCandidate').addEventListener('change',e=>{state.portalSelected=e.target.value;$('portalConsent').checked=false;renderPortal()});
@@ -390,23 +368,15 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('addModal').class
 $('menuToggle').addEventListener('click',()=>{let nav=$('mainNav');nav.classList.toggle('open');$('menuToggle').setAttribute('aria-expanded',String(nav.classList.contains('open')))});
 $('mainNav').querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>{$('mainNav').classList.remove('open');$('menuToggle').setAttribute('aria-expanded','false')}));
 const initialScenario = params.get('scenario');
-const saved = readWorkspace();
-if (workspaceMode) {
- $('workspaceName').textContent = 'Nexcruit product workspace';
- $('workspaceDescription').textContent = 'Pilot the recruitment, onboarding and performance workflows with fictional records.';
- $('workspaceStorage').textContent = 'Saved in this browser. Use fictional records only.';
- $('resetDemo').textContent = 'Reset workspace';
- $('shareScenario').hidden = true;
- // One saved role keeps a scenario switch from replacing the pilot's records.
- $('scenario').disabled = true;
+reset(Object.hasOwn(SCENARIOS, initialScenario) ? initialScenario : 'data');
+if (params.get('mode') === 'demo') {
+ $('startTour').click();
+ const view = params.get('view');
+ const start = new Map([['job-seeker','portal'], ['interviewee','portal'], ['interviewer','brief'], ['hiring-expert','context']]).get(view);
+ if (view === 'interviewee') {
+  const candidate = getCandidate();
+  candidate.stage = 'Invite to interview';
+  candidate.interviewSlot = 'Thursday at 14:00 UTC';
+ }
+ if (start) openStep(start);
 }
-if (saved) {
- state = saved.state;
- for (const id of contextFields) $(id).value = saved.fields[id] ?? '';
- $('scenario').value = state.scenario;
- renderSliders();
- openStep('context');
-} else {
- reset(Object.hasOwn(SCENARIOS, initialScenario) ? initialScenario : 'data');
-}
-if (params.get('mode') === 'demo') $('startTour').click();

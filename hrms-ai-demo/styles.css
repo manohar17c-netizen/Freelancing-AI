@@ -64,3 +64,37 @@
 @media (max-width: 570px) {
   .entry-grid { grid-template-columns: 1fr; }
 }
+
+/* Shared Nexcruit palette for the product and guided demo. */
+:root {
+  --ink: #141413;
+  --text: #333330;
+  --muted: #575751;
+  --purple: #141413;
+  --purple-d: #302f2d;
+  --mint: #e7bb28;
+  --surface: #fff;
+  --ground: #fafaf8;
+  --soft: #f4f4f0;
+  --stroke: #e1e1dc;
+  --shadow: 0 20px 55px #14141318;
+}
+.announcement { display: none; }
+.hero { background: #fdfdfc; color: var(--ink); }
+.hero h1 { font-weight: 550; color: var(--ink); }
+.hero h1 span, .hero .eyebrow { color: var(--ink); }
+.hero-description, .hero-trust { color: var(--muted); }
+.hero-glow { display: none; }
+.hero-dashboard { box-shadow: var(--shadow); }
+.dash-side { background: #141413; }
+.dash-side span:nth-child(1) { background: #edc431; }
+.brandmark { background: #141413; color: #edc431; box-shadow: none; }
+.btn, .hero .btn:not(.light) { border-radius: 999px; background: #141413; border-color: #141413; color: white; }
+.btn:hover, .hero .btn:not(.light):hover { background: #363633; }
+.btn.light, .btn.quiet, .hero .btn.light { background: white; color: var(--ink); border-color: var(--stroke); }
+.btn.light:hover, .hero .btn.light:hover { background: var(--soft); }
+.workspace-section { background: var(--ground); }
+#hiring .card, #records .card { margin-bottom: 1rem; }
+#hiring, #internalRecords { margin-top: 1.5rem; }
+#hiring details { padding: 0.85rem; margin: 0.65rem 0; background: var(--soft); border-radius: 0.7rem; }
+#hiring summary { cursor: pointer; font-weight: 700; }

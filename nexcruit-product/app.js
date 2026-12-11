@@ -1,6 +1,20 @@
 const auth = document.querySelector('#auth');
 const workspace = document.querySelector('#workspace');
 const status = document.querySelector('#status');
+const signup = new URLSearchParams(location.search).get('action') === 'signup';
+const authSwitch = document.querySelector('#authSwitch');
+const authSubmit = document.querySelector('#authSubmit');
+document.querySelector('#authTitle').textContent = signup ? 'Create account' : 'Sign in';
+authSubmit.textContent = signup ? 'Create account' : 'Sign in';
+authSubmit.value = signup ? 'register' : 'login';
+authSwitch.textContent = signup ? 'Sign in' : 'Create account';
+authSwitch.href = signup ? '?action=signin' : '?action=signup';
+auth.elements.password.autocomplete = signup ? 'new-password' : 'current-password';
+function showStaffField() {
+  document.querySelector('#staffField').hidden = !signup || !['interviewer', 'hiring expert'].includes(auth.elements.role.value);
+}
+auth.elements.role.addEventListener('change', showStaffField);
+showStaffField();
 const stages = ['Applied', 'Interview', 'Hired', 'Closed'];
 
 async function request(action, data) {
@@ -25,7 +39,15 @@ function showRecord(record) {
   fields.stage.replaceChildren(...stages.map(stage => new Option(stage, stage)));
   fields.stage.value = record.stage;
   fields.onboarding.checked = Boolean(record.onboarding);
-  fields.checkin.value = record.checkin;
+  fields.checkin.value = '';
+  fields.checkin.placeholder = 'Add a new check-in';
+  if (record.goal) form.querySelector('fieldset').prepend(element('p', '90-day goal: ' + record.goal));
+  if (record.skills) form.querySelector('fieldset').prepend(element('p', 'Role skills for training: ' + record.skills));
+  if (record.history.length) {
+    const history = element('ul', '');
+    history.append(...record.history.map(item => element('li', item.feedback)));
+    form.append(element('h4', 'Check-in history'), history);
+  }
   const employee = form.querySelector('fieldset');
   const updateVisibility = () => { employee.hidden = fields.stage.value !== 'Hired'; };
   updateVisibility();
@@ -64,7 +86,7 @@ function actionForm(action, buttonLabel, fields = [], fixed = {}) {
     const input = document.createElement(type === 'area' ? 'textarea' : 'input');
     input.name = name;
     input.maxLength = limit;
-    input.required = true;
+    input.required = type !== 'optional';
     wrapper.append(input);
     form.append(wrapper);
   }
@@ -75,6 +97,7 @@ function actionForm(action, buttonLabel, fields = [], fixed = {}) {
     event.preventDefault();
     run(async () => {
       renderHiring(await request(action, {...fixed, ...Object.fromEntries(new FormData(form))}));
+      if (action === 'decide') render(await request('records'));
       status.textContent = 'Update saved.';
     });
   });
@@ -92,7 +115,10 @@ function renderHiring({role, jobs, applications}) {
   section.replaceChildren();
   if (expert) {
     const publish = actionForm('publish', 'Publish job', [
-      ['title', 'Job title', 120], ['description', 'Description', 2000, 'area']
+      ['title', 'Job title', 120], ['description', 'Description', 2000, 'area'],
+      ['mission', 'Organisation mission and values', 1000, 'optional'],
+      ['goal', 'Manager’s 90-day goal', 500, 'optional'],
+      ['skills', 'Required skills (comma separated)', 500, 'optional']
     ]);
     publish.className = 'card';
     section.append(element('h3', 'Publish a role'), publish);
@@ -103,8 +129,13 @@ function renderHiring({role, jobs, applications}) {
     for (const job of jobs) {
       const card = element('article', '');
       card.className = 'card';
-      card.append(element('h4', job.title), element('p', job.description),
-        actionForm('apply', 'Submit application', [['statement', 'Why this role?', 1000, 'area']], {job: job.id}));
+      card.append(element('h4', job.title), element('p', job.description));
+      if (job.goal) card.append(element('p', '90-day goal: ' + job.goal));
+      if (!applications.some(application => application.job === job.id)) {
+        card.append(actionForm('apply', 'Submit application', [['statement', 'Describe your role-relevant skills and experience', 1000, 'area']], {job: job.id}));
+      } else {
+        card.append(element('p', 'Application submitted'));
+      }
       section.append(card);
     }
   }
@@ -116,6 +147,20 @@ function renderHiring({role, jobs, applications}) {
     card.className = 'card';
     card.append(element('h4', application.title), element('p', `${application.candidate} · ${stage}`),
       element('p', application.statement));
+    if (application.brief) {
+      const {coverage, matched, gaps, questions} = application.brief;
+      const brief = document.createElement('details');
+      brief.append(element('summary', 'Executive candidate brief'));
+      if (application.mission) brief.append(element('p', application.mission));
+      if (application.goal) brief.append(element('p', 'Success goal: ' + application.goal));
+      if (coverage !== null) brief.append(element('p', 'Application skill coverage: ' + coverage + '%'));
+      brief.append(element('p', 'Skills mentioned: ' + (matched.join(', ') || 'None recorded')),
+        element('p', 'Skills to verify: ' + (gaps.join(', ') || 'None identified')));
+      const prompts = document.createElement('ol');
+      prompts.append(...questions.map(question => element('li', question)));
+      brief.append(prompts, element('p', 'Skill mentions are unverified. The hiring team makes the decision.'));
+      card.append(brief);
+    }
     if (slot) card.append(element('p', `${slot} · ${accepted ? 'Confirmed' : 'Awaiting confirmation'}`));
     if (feedback) card.append(element('p', 'Interviewer feedback: ' + feedback));
     if (expert && (stage === 'Applied' || stage === 'Interview')) {
@@ -155,7 +200,7 @@ async function run(action) {
 auth.addEventListener('submit', event => {
   event.preventDefault();
   run(async () => {
-    await request(event.submitter.value, Object.fromEntries(new FormData(auth)));
+    await request(authSubmit.value, Object.fromEntries(new FormData(auth)));
     auth.reset();
     await loadWorkspace();
   });

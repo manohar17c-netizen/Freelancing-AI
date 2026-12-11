@@ -1,11 +1,18 @@
 """Role-scoped public job listings and interview workflow."""
 
+import re
 from sqlite3 import Row
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_roles(username TEXT PRIMARY KEY, role TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS jobs(
     id INTEGER PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS role_briefs(
+    job INTEGER PRIMARY KEY, mission TEXT NOT NULL, goal TEXT NOT NULL, skills TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS performance_checkins(
+    record INTEGER NOT NULL, feedback TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS applications(
     id INTEGER PRIMARY KEY, job INTEGER NOT NULL, candidate TEXT NOT NULL,
@@ -26,12 +33,18 @@ def field(data, key, limit):
 
 def hiring_action(db, owner, endpoint, data):
     role_row = db.execute("SELECT role FROM user_roles WHERE username=?", (owner,)).fetchone()
-    role = role_row[0] if role_row else "hiring expert"
+    if not role_row:
+        return 403, {"error": "Account role not found."}, None
+    role = role_row[0]
     job_id = data.get("job")
     application_id = data.get("id")
     if endpoint == "publish" and role == "hiring expert":
-        db.execute("INSERT INTO jobs(owner,title,description) VALUES(?,?,?)",
-                   (owner, field(data, "title", 120), field(data, "description", 2000)))
+        job = db.execute("INSERT INTO jobs(owner,title,description) VALUES(?,?,?)",
+                         (owner, field(data, "title", 120), field(data, "description", 2000)))
+        db.execute("INSERT INTO role_briefs VALUES(?,?,?,?)", (
+            job.lastrowid, optional(data, "mission", 1000), optional(data, "goal", 500),
+            optional(data, "skills", 500),
+        ))
     elif endpoint == "apply" and role in ("job seeker", "interviewee"):
         if not db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
             return 404, {"error": "Job unavailable."}, None
@@ -79,7 +92,9 @@ def hiring_action(db, owner, endpoint, data):
         return 403, {"error": "Your role cannot perform this action."}, None
 
     db.row_factory = Row
-    jobs = [dict(row) for row in db.execute("SELECT id,title,description FROM jobs ORDER BY id DESC")]
+    jobs = [dict(row) for row in db.execute(
+        "SELECT id,title,description, goal FROM jobs LEFT JOIN role_briefs ON role_briefs.job=jobs.id ORDER BY id DESC"
+    )] if role in ("job seeker", "interviewee") else []
     conditions = {
         "hiring expert": "j.owner=?",
         "interviewer": "a.interviewer=?",
@@ -87,9 +102,38 @@ def hiring_action(db, owner, endpoint, data):
         "interviewee": "a.candidate=?",
     }
     applications = [dict(row) for row in db.execute("""
-        SELECT a.id,j.title,a.candidate,a.statement,a.stage,a.interviewer,a.slot,a.accepted,a.feedback
-        FROM applications a JOIN jobs j ON j.id=a.job WHERE """ + conditions[role] + " ORDER BY a.id DESC", (owner,))]
-    if role in ("job seeker", "interviewee"):
-        for application in applications:
+        SELECT a.id,a.job,j.title,a.candidate,a.statement,a.stage,a.interviewer,a.slot,a.accepted,a.feedback,
+               b.mission,b.goal,b.skills
+        FROM applications a JOIN jobs j ON j.id=a.job
+        LEFT JOIN role_briefs b ON b.job=j.id WHERE """ + conditions[role] + " ORDER BY a.id DESC", (owner,))]
+    for application in applications:
+        skills = application.pop("skills") or ""
+        if role in ("job seeker", "interviewee"):
             application.pop("feedback")
+            application.pop("mission")
+        else:
+            application["brief"] = build_brief(skills, application["statement"])
     return 200, {"role": role, "jobs": jobs, "applications": applications}, None
+
+
+def optional(data, key, limit):
+    value = data.get(key, "")
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError()
+    return value.strip()
+
+
+def build_brief(skills, statement):
+    criteria = list(dict.fromkeys(skill.strip().lower() for skill in skills.split(",") if skill.strip()))
+    evidence = statement.casefold()
+    matched, gaps = [], []
+    for skill in criteria:
+        destination = matched if re.search(r"(?<!\w)" + re.escape(skill) + r"(?!\w)", evidence) else gaps
+        destination.append(skill)
+    return {
+        "matched": matched,
+        "gaps": gaps,
+        "coverage": round(100 * len(matched) / len(criteria)) if criteria else None,
+        "questions": [f"Walk us through your experience with {skill}. What did you deliver?"
+                      for skill in (gaps or criteria)[:3]],
+    }
