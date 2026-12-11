@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: nexcruit-hrms
+    runtime: docker
+    plan: starter
+    branch: feature/hrms-ai-demo
+    dockerfilePath: ./nexcruit-product/Dockerfile
+    healthCheckPath: /health
+    disk:
+      name: nexcruit-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: NEXCRUIT_HTTPS
+        value: "1"
+      - key: NEXCRUIT_DB
+        value: /data/workspace.sqlite3
+      - key: NEXCRUIT_STAFF_KEY
+        generateValue: true
