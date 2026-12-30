@@ -96,7 +96,21 @@ function actionForm(action, buttonLabel, fields = [], fixed = {}) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     run(async () => {
-      renderHiring(await request(action, {...fixed, ...Object.fromEntries(new FormData(form))}));
+      const data = {...fixed, ...Object.fromEntries(new FormData(form))};
+      if (action === 'apply') {
+        const file = form.elements.resume.files[0];
+        if (!file || file.size > 2 * 1024 * 1024) throw new Error('Choose a resume up to 2 MB.');
+        const encoded = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result.split(',')[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        data.resume = {type: file.name.split('.').pop(), data: encoded};
+        data.consent = form.elements.consent.checked;
+      }
+      if (action === 'review') data.consent = form.elements.consent.checked;
+      renderHiring(await request(action, data));
       if (action === 'decide') render(await request('records'));
       status.textContent = 'Update saved.';
     });
@@ -118,7 +132,7 @@ function renderHiring({role, jobs, applications}) {
       ['title', 'Job title', 120], ['description', 'Description', 2000, 'area'],
       ['mission', 'Organisation mission and values', 1000, 'optional'],
       ['goal', 'Manager’s 90-day goal', 500, 'optional'],
-      ['skills', 'Required skills (comma separated)', 500, 'optional']
+      ['skills', 'Required skills and weights (e.g. Python:5, SQL:3)', 500, 'optional']
     ]);
     publish.className = 'card';
     section.append(element('h3', 'Publish a role'), publish);
@@ -132,7 +146,19 @@ function renderHiring({role, jobs, applications}) {
       card.append(element('h4', job.title), element('p', job.description));
       if (job.goal) card.append(element('p', '90-day goal: ' + job.goal));
       if (!applications.some(application => application.job === job.id)) {
-        card.append(actionForm('apply', 'Submit application', [['statement', 'Describe your role-relevant skills and experience', 1000, 'area']], {job: job.id}));
+        const application = actionForm('apply', 'Submit application', [], {job: job.id});
+        const upload = element('label', 'Fictional resume (PDF, DOCX or TXT, up to 2 MB)');
+        upload.className = 'field';
+        const file = document.createElement('input');
+        file.type = 'file'; file.name = 'resume'; file.accept = '.pdf,.docx,.txt'; file.required = true;
+        upload.append(file);
+        const consent = element('label', ' I confirm this resume contains fictional data only.');
+        consent.className = 'check-line';
+        const check = document.createElement('input');
+        check.type = 'checkbox'; check.name = 'consent'; check.required = true;
+        consent.prepend(check);
+        application.prepend(upload, consent);
+        card.append(application);
       } else {
         card.append(element('p', 'Application submitted'));
       }
@@ -141,14 +167,17 @@ function renderHiring({role, jobs, applications}) {
   }
   section.append(element('h3', role === 'interviewer' ? 'Assigned interviews' : 'Applications'));
   if (!applications.length) section.append(element('p', 'There are no records to review yet.'));
-  for (const application of applications) {
+  const ordered = [...applications].sort((a, b) => a.job - b.job ||
+    (b.brief?.coverage ?? -1) - (a.brief?.coverage ?? -1));
+  if (expert && ordered.length) section.append(element('p', 'Applications grouped by role and ordered by weighted skill mentions for review.'));
+  for (const application of ordered) {
     const {id, stage, slot, accepted, feedback} = application;
     const card = element('article', '');
     card.className = 'card';
     card.append(element('h4', application.title), element('p', `${application.candidate} · ${stage}`),
       element('p', application.statement));
     if (application.brief) {
-      const {coverage, matched, gaps, questions} = application.brief;
+      const {coverage, matched, gaps, questions, evidence, method} = application.brief;
       const brief = document.createElement('details');
       brief.append(element('summary', 'Executive candidate brief'));
       if (application.mission) brief.append(element('p', application.mission));
@@ -158,7 +187,42 @@ function renderHiring({role, jobs, applications}) {
         element('p', 'Skills to verify: ' + (gaps.join(', ') || 'None identified')));
       const prompts = document.createElement('ol');
       prompts.append(...questions.map(question => element('li', question)));
-      brief.append(prompts, element('p', 'Skill mentions are unverified. The hiring team makes the decision.'));
+      brief.append(element('h4', 'Evidence and weights'));
+      for (const item of evidence) {
+        brief.append(element('p', item.skill + ' · weight ' + item.weight + ' · ' +
+          (item.mentioned ? 'Mentioned: ' + item.excerpt : 'Not found in resume')));
+      }
+      brief.append(element('h4', 'Interview questions'), prompts, element('p', 'Method: ' + method),
+        element('p', 'Skill mentions are unverified. The hiring team makes the decision.'));
+      const print = element('button', 'Print executive report');
+      print.type = 'button'; print.className = 'btn light small';
+      print.addEventListener('click', () => printBrief(application, brief));
+      brief.append(print);
+      if (application.ai_review) {
+        const review = application.ai_review;
+        brief.append(element('h4', 'AI-assisted evidence review'),
+          element('p', 'Weighted evidence coverage: ' + review.coverage + '%'));
+        for (const item of review.evidence) brief.append(element('p', item.skill + ': ' + item.quote));
+        brief.append(element('p', 'Evidence to verify: ' + (review.gaps.join(', ') || 'None flagged')));
+        const questions = document.createElement('ol');
+        questions.append(...review.questions.map(question => element('li', question)));
+        brief.append(questions, element('p', 'AI suggestions require human verification.'));
+      }
+      if (application.ai_available) {
+        const reviewForm = actionForm('review', 'Run AI-assisted review', [], {id});
+        const provider = application.ai_provider === 'anthropic' ? 'Claude (Anthropic)' : 'OpenAI';
+        const notice = element('label', ' I agree to send this fictional resume text and role criteria to ' + provider + '.');
+        notice.className = 'check-line';
+        const consent = document.createElement('input');
+        consent.type = 'checkbox'; consent.name = 'consent'; consent.required = true;
+        notice.prepend(consent);
+        reviewForm.prepend(notice);
+        brief.append(reviewForm);
+        brief.append(actionForm('questions', 'Generate AI interview questions', [], {id}));
+        brief.append(element('p', 'Sends the role goal and skill names to ' + provider + '.'));
+      } else {
+        brief.append(element('p', 'Standard questions shown. AI generation requires an API key.'));
+      }
       card.append(brief);
     }
     if (slot) card.append(element('p', `${slot} · ${accepted ? 'Confirmed' : 'Awaiting confirmation'}`));
@@ -180,6 +244,16 @@ function renderHiring({role, jobs, applications}) {
     }
     section.append(card);
   }
+}
+
+function printBrief(application, brief) {
+  const sheet = document.querySelector('#printReport');
+  sheet.replaceChildren(element('h1', 'Nexcruit Executive Candidate Report'),
+    element('h2', application.title + ' · ' + application.candidate));
+  const copy = brief.cloneNode(true);
+  copy.querySelectorAll('button, form, summary').forEach(node => node.remove());
+  sheet.append(...copy.childNodes);
+  window.print();
 }
 
 async function loadWorkspace() {

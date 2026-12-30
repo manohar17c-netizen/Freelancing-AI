@@ -1,6 +1,7 @@
 """Role-scoped public job listings and interview workflow."""
 
-import re
+import os
+from resumes import extract_resume, build_brief, criteria_from_text, ai_questions, ai_review, ai_available, ai_provider
 from sqlite3 import Row
 
 SCHEMA = """
@@ -13,6 +14,12 @@ CREATE TABLE IF NOT EXISTS role_briefs(
 );
 CREATE TABLE IF NOT EXISTS performance_checkins(
     record INTEGER NOT NULL, feedback TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS ai_reviews(
+    application INTEGER PRIMARY KEY, review TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS application_reports(
+    application INTEGER PRIMARY KEY, source TEXT NOT NULL, questions TEXT
 );
 CREATE TABLE IF NOT EXISTS applications(
     id INTEGER PRIMARY KEY, job INTEGER NOT NULL, candidate TEXT NOT NULL,
@@ -39,6 +46,7 @@ def hiring_action(db, owner, endpoint, data):
     job_id = data.get("job")
     application_id = data.get("id")
     if endpoint == "publish" and role == "hiring expert":
+        criteria_from_text(optional(data, "skills", 500))
         job = db.execute("INSERT INTO jobs(owner,title,description) VALUES(?,?,?)",
                          (owner, field(data, "title", 120), field(data, "description", 2000)))
         db.execute("INSERT INTO role_briefs VALUES(?,?,?,?)", (
@@ -48,8 +56,38 @@ def hiring_action(db, owner, endpoint, data):
     elif endpoint == "apply" and role in ("job seeker", "interviewee"):
         if not db.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone():
             return 404, {"error": "Job unavailable."}, None
-        db.execute("INSERT INTO applications(job,candidate,statement) VALUES(?,?,?)",
-                   (job_id, owner, field(data, "statement", 1000)))
+        resume = data.get("resume")
+        if resume:
+            if data.get("consent") is not True:
+                raise ValueError("Confirm the fictional-data notice.")
+            statement = extract_resume(resume)
+        else:
+            statement = field(data, "statement", 1000)
+        application = db.execute("INSERT INTO applications(job,candidate,statement) VALUES(?,?,?)",
+                                 (job_id, owner, statement))
+        db.execute("INSERT INTO application_reports(application,source) VALUES(?,?)",
+                   (application.lastrowid, "Resume text" if resume else "Typed statement"))
+    elif endpoint in ("questions", "review") and role in ("hiring expert", "interviewer"):
+        import json
+        condition = "j.owner=?" if role == "hiring expert" else "a.interviewer=?"
+        row = db.execute("""
+            SELECT a.statement,b.skills,b.goal FROM applications a
+            JOIN jobs j ON j.id=a.job LEFT JOIN role_briefs b ON b.job=j.id
+            WHERE a.id=? AND """ + condition, (application_id, owner)).fetchone()
+        if not row:
+            return 404, {"error": "Application unavailable."}, None
+        if endpoint == "review":
+            if data.get("consent") is not True:
+                raise ValueError("Confirm the AI review data notice.")
+            review = ai_review(row[1] or "", row[0], row[2] or "")
+            db.execute("INSERT INTO ai_reviews VALUES(?,?) ON CONFLICT(application) DO UPDATE SET review=excluded.review",
+                       (application_id, json.dumps(review)))
+        else:
+            questions = ai_questions(build_brief(row[1] or "", row[0]), row[2] or "")
+        if endpoint == "questions":
+            db.execute("""INSERT INTO application_reports(application,source,questions) VALUES(?, 'Typed statement', ?)
+            ON CONFLICT(application) DO UPDATE SET questions=excluded.questions""",
+                   (application_id, json.dumps(questions)))
     elif endpoint == "invite" and role == "hiring expert":
         interviewer = field(data, "interviewer", 64).lower()
         if not db.execute("SELECT 1 FROM user_roles WHERE username=? AND role='interviewer'", (interviewer,)).fetchone():
@@ -103,16 +141,29 @@ def hiring_action(db, owner, endpoint, data):
     }
     applications = [dict(row) for row in db.execute("""
         SELECT a.id,a.job,j.title,a.candidate,a.statement,a.stage,a.interviewer,a.slot,a.accepted,a.feedback,
+               (SELECT review FROM ai_reviews WHERE application=a.id) AS ai_review,
+               (SELECT source FROM application_reports WHERE application=a.id) AS source,
+               (SELECT questions FROM application_reports WHERE application=a.id) AS ai_questions,
                b.mission,b.goal,b.skills
         FROM applications a JOIN jobs j ON j.id=a.job
         LEFT JOIN role_briefs b ON b.job=j.id WHERE """ + conditions[role] + " ORDER BY a.id DESC", (owner,))]
     for application in applications:
         skills = application.pop("skills") or ""
         if role in ("job seeker", "interviewee"):
+            application.pop("ai_review")
+            application.pop("ai_questions")
             application.pop("feedback")
             application.pop("mission")
         else:
             application["brief"] = build_brief(skills, application["statement"])
+            import json
+            generated = application.pop("ai_review")
+            application.pop("ai_questions")
+            if generated:
+                application["brief"]["questions"] = json.loads(generated)
+                application["brief"]["method"] = "Weighted keyword evidence · AI-generated questions"
+            application["ai_available"] = ai_available()
+            application["ai_provider"] = ai_provider() if ai_available() else None
     return 200, {"role": role, "jobs": jobs, "applications": applications}, None
 
 
@@ -121,19 +172,3 @@ def optional(data, key, limit):
     if not isinstance(value, str) or len(value) > limit:
         raise ValueError()
     return value.strip()
-
-
-def build_brief(skills, statement):
-    criteria = list(dict.fromkeys(skill.strip().lower() for skill in skills.split(",") if skill.strip()))
-    evidence = statement.casefold()
-    matched, gaps = [], []
-    for skill in criteria:
-        destination = matched if re.search(r"(?<!\w)" + re.escape(skill) + r"(?!\w)", evidence) else gaps
-        destination.append(skill)
-    return {
-        "matched": matched,
-        "gaps": gaps,
-        "coverage": round(100 * len(matched) / len(criteria)) if criteria else None,
-        "questions": [f"Walk us through your experience with {skill}. What did you deliver?"
-                      for skill in (gaps or criteria)[:3]],
-    }

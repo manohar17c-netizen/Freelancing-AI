@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from hiring import ROLES, SCHEMA, hiring_action
+from resumes import MAX_FILE
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("NEXCRUIT_DB", ROOT / "workspace.sqlite3"))
@@ -91,7 +92,7 @@ async def api(request: Request, endpoint: str):
         raw = bytearray()
         async for chunk in request.stream():
             raw.extend(chunk)
-            if len(raw) > 8192:
+            if len(raw) > (3_000_000 if endpoint == "apply" else 8192):
                 return JSONResponse({"error": "Request too large."}, status_code=413)
         try:
             data = json.loads(raw)
@@ -104,7 +105,9 @@ async def api(request: Request, endpoint: str):
             transact, endpoint, data, request.cookies.get(COOKIE, ""),
             request.client.host if request.client else "unknown",
         )
-    except (AttributeError, TypeError, ValueError, OverflowError):
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc) or "Check the submitted fields."}, status_code=400)
+    except (AttributeError, TypeError, OverflowError):
         return JSONResponse({"error": "Check the submitted fields."}, status_code=400)
     except sqlite3.IntegrityError:
         return JSONResponse({"error": "That record already exists."}, status_code=409)
@@ -178,7 +181,7 @@ def action(db, endpoint, data, token, address):
     if endpoint == "logout":
         db.execute("DELETE FROM sessions WHERE token=?", (token_hash,))
         return 200, {}, ""
-    if endpoint in ("hiring", "publish", "apply", "invite", "accept", "feedback", "decide"):
+    if endpoint in ("hiring", "publish", "apply", "invite", "accept", "feedback", "decide", "questions", "review"):
         return hiring_action(db, owner, endpoint, data)
     role = db.execute("SELECT role FROM user_roles WHERE username=?", (owner,)).fetchone()
     if not role or role[0] != "hiring expert":
