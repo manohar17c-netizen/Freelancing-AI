@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 import zipfile
 from xml.etree import ElementTree
@@ -88,6 +89,29 @@ def ai_available():
                 (provider == "openai" and os.environ.get("OPENAI_API_KEY")))
 
 
+def provider_error(error, provider):
+    name = "Claude" if provider == "anthropic" else "OpenAI"
+    if error.code == 400:
+        try:
+            message = json.loads(error.read(8192)).get("error", {}).get("message", "").lower()
+        except (ValueError, AttributeError, TypeError):
+            message = ""
+        if any(term in message for term in ("credit balance", "insufficient credit", "billing", "quota")):
+            return f"{name} reports insufficient API credits or a billing limit. Check your provider's billing page."
+        return f"{name} rejected the request format (400). Please contact the app administrator."
+    if error.code == 401:
+        return f"{name} did not accept the API key (401). Ask the app administrator to check the Render API setting."
+    if error.code == 403:
+        return f"{name} denied access (403). Check that the API account can use the selected model."
+    if error.code == 404:
+        return f"{name} could not find the selected model (404). Check the configured model name."
+    if error.code == 429:
+        return f"{name} reached a rate or usage limit (429). Check usage limits and try again later."
+    if error.code >= 500:
+        return f"{name} is temporarily unavailable ({error.code}). Please try again later."
+    return f"{name} could not complete the request ({error.code}). Please contact the app administrator."
+
+
 def generate_json(instruction, payload):
     provider = ai_provider()
     if not ai_available():
@@ -122,8 +146,16 @@ def generate_json(instruction, payload):
             content = content.splitlines()[1:]
             content = "\n".join(content).rsplit(fence, 1)[0].strip()
         return json.loads(content)
-    except Exception as exc:
-        raise ValueError("AI generation was unavailable. Standard questions remain available.") from exc
+    except urllib.error.HTTPError as exc:
+        try:
+            message = provider_error(exc, provider)
+        finally:
+            exc.close()
+        raise ValueError(message) from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise ValueError("The AI provider could not be reached. Please try again later.") from exc
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+        raise ValueError("The AI provider returned an unexpected response. Please try again.") from exc
 
 
 def validate_questions(questions):
