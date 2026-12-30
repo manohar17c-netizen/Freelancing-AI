@@ -20,22 +20,41 @@ and record a hiring decision. The resulting employee record tracks onboarding
 and check-in history.
 
 The brief shows whether a required skill is explicitly mentioned in the
-application, plus prompts for human verification. External AI inference, mail,
+application, plus prompts for human verification. Optional AI inference is described below. Mail,
 calendar, video, background checks and predictive HR features are outside this
 release.
 
-## Launch on Render
+## Render Free + Neon PostgreSQL
 
-Create a Blueprint from this repository's `feature/hrms-ai-demo` branch.
-The root `render.yaml` builds the FastAPI container and sets the health check at
-`/health`. Its Free plan uses temporary SQLite storage. Render's
-generated `NEXCRUIT_STAFF_KEY` is in the service's Environment settings.
-Distribute it privately to staff enrolling as interviewers or hiring experts.
-Keep one service instance with its disk. Use SQLite's online backup API to export
-a consistent database backup and confirm restoration before using real records.
+The app uses PostgreSQL whenever `DATABASE_URL` is set. Without it, local
+previews use SQLite. The Render Blueprint requires PostgreSQL and will fail
+startup if the connection string is missing.
 
-The public demo uses fictional data. Use synthetic accounts and candidate
-records for release validation. The free deployment is intended for a short-lived demonstration session.
+1. Create a Free project at https://console.neon.tech/ and choose a region
+   close to the Render service. Open **Connect** and copy the PostgreSQL
+   connection string, including its SSL parameters.
+2. Push the updated branch to GitHub. In Render, choose **New → Blueprint**,
+   connect the repository and select `feature/hrms-ai-demo`. Review and deploy.
+3. Enter the Neon connection string as `DATABASE_URL` when prompted.
+   For an existing service, add it under **Environment → Add variable** and
+   select **Save and deploy**. Blueprint updates do not prompt for new secrets.
+4. Add `ANTHROPIC_API_KEY` in the same Environment page for optional Claude
+   review. The Blueprint already selects `NEXCRUIT_AI_PROVIDER=anthropic`.
+5. Open the Render service URL and complete a fictional recruitment workflow.
+   Free Render instances can sleep; data in Neon persists across app restarts.
+
+Existing SQLite data is not copied automatically. For an authorized, consistent
+SQLite backup and an **empty** destination database, set `DATABASE_URL`
+privately and run from the repository root:
+
+```sh
+.venv/bin/python nexcruit-product/migrate_sqlite.py /path/to/backup.sqlite3
+```
+
+The script copies workspace records and accounts, omits sessions and temporary
+counters, and updates generated IDs. Back up first and verify the destination.
+Users sign in again. Use fictional data for the public preview. Render and Neon
+free allowances have limits and can change; Claude API usage is billed separately.
 
 ## Signed BPP report alignment
 
@@ -93,7 +112,7 @@ Run the alignment checks with
 
 1. Commit and push the updated repository to `feature/hrms-ai-demo` on GitHub.
 2. In Render, create a Blueprint from that repository and branch. The root
-   `render.yaml` defines the Docker web service, persistent disk and database.
+   `render.yaml` defines the free Docker web service and requires Neon via DATABASE_URL.
    If a service already exists, check its branch and deploy the latest commit.
 3. In the service's Environment page add `ANTHROPIC_API_KEY` with your Claude
    Developer API key and `NEXCRUIT_AI_PROVIDER` with value `anthropic`.
@@ -102,6 +121,5 @@ Run the alignment checks with
    A hiring expert can open an executive brief and opt into AI review using
    fictional data. Claude API usage may incur separate charges.
 
-The provided Blueprint uses Free compute with temporary SQLite. Render may
-spin down the service after inactivity and data will reset. Durable storage
-requires a database migration or a paid disk. Claude API usage is separate.
+The provided Blueprint uses Free compute and Neon PostgreSQL. Render may
+spin down after inactivity. Claude API usage is separate.
