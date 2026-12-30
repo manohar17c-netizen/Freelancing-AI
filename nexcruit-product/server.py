@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from hiring import ROLES, SCHEMA, hiring_action
+from sample_data import SAMPLE_SCHEMA, seed_profiles
 from database import connect, INTEGRITY_ERRORS
 
 ROOT = Path(__file__).resolve().parent
@@ -44,7 +45,8 @@ CREATE TABLE IF NOT EXISTS auth_attempts(address TEXT PRIMARY KEY, "window" BIGI
 @asynccontextmanager
 async def lifespan(_app):
     with connect() as db:
-        db.initialize(SCHEMA + SCHEMA_CORE)
+        db.initialize(SCHEMA + SCHEMA_CORE + SAMPLE_SCHEMA)
+        seed_profiles(db)
     yield
 
 
@@ -78,7 +80,7 @@ for path in FILES:
 @app.get("/product/api/{endpoint}")
 @app.post("/product/api/{endpoint}")
 async def api(request: Request, endpoint: str):
-    if request.method == "GET" and endpoint not in {"records", "hiring"}:
+    if request.method == "GET" and endpoint not in {"records", "hiring", "sample-library"}:
         return JSONResponse({"error": "Method not allowed."}, status_code=405)
     data = {}
     if request.method == "POST":
@@ -179,7 +181,7 @@ def action(db, endpoint, data, token, address):
     if endpoint == "logout":
         db.execute("DELETE FROM sessions WHERE token=?", (token_hash,))
         return 200, {}, ""
-    if endpoint in ("hiring", "publish", "apply", "invite", "accept", "feedback", "decide", "questions", "review"):
+    if endpoint in ("hiring", "publish", "apply", "invite", "accept", "feedback", "decide", "questions", "review", "sample-library", "sample-round", "sample-add"):
         return hiring_action(db, owner, endpoint, data)
     role = db.execute("SELECT role FROM user_roles WHERE username=?", (owner,)).fetchone()
     if not role or role[0] != "hiring expert":

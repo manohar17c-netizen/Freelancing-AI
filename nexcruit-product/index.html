@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nexcruit Workspace</title>
 <link rel="stylesheet" href="/styles.css?v=gold-4">
-<script src="/product/app.js?v=mvp-3" defer></script>
+<script src="/product/app.js?v=profiles-1" defer></script>
 </head>
 <body class="product-page">
 <header class="site-header"><div class="container nav-inner"><a class="brand" href="/"><span class="brandmark" aria-hidden="true">✦</span>Nexcruit</a><a class="product-demo-link" href="/?mode=demo#experience">Guided demo</a></div></header>
 <main class="container section">
- <div class="section-header"><span class="eyebrow">NEXCRUIT · PRODUCT WORKSPACE</span><h1>Nexcruit Workspace</h1><p>Track hiring, onboarding and employee check-ins. Use fictional resumes and accounts only in this MVP preview.</p></div>
+ <div class="section-header"><span class="eyebrow">NEXCRUIT · PRODUCT WORKSPACE</span><h1>Nexcruit Workspace</h1><p>Track hiring, onboarding and employee check-ins. For demonstrations, use sample profiles or a resume you have permission to share.</p></div>
  <p id="status" role="status" aria-live="polite"></p>
  <form id="auth" class="card">
   <h2 id="authTitle">Sign in</h2>
@@ -26,6 +26,19 @@
  <section id="workspace" hidden>
   <div class="inline-head"><h2 id="roleHeading">Your workspace</h2><button id="logout" class="btn light">Sign out</button></div>
   <section id="hiring"></section>
+  <section class="card" id="sampleLibrary">
+   <h3>Practice profile library</h3>
+   <p>Browse 100 fictional job seekers and four hiring specialists.</p>
+   <button type="button" class="btn light" id="openSamples">Browse sample profiles</button>
+   <button type="button" class="btn light" id="loadRound" hidden>Load practice hiring round</button>
+   <p id="roundNote" hidden>Loading a practice round publishes two labeled practice jobs and adds six fictional applications to your workspace.</p>
+   <div id="sampleBrowser" hidden>
+    <label class="field">Search profiles <input id="sampleSearch" type="search" placeholder="Role, skill or project"></label>
+    <label class="field">Profile type <select id="sampleKind"><option value="">All profiles</option><option value="job seeker">Job seekers</option><option value="hiring expert">Hiring specialists</option></select></label>
+    <div id="sampleCards"></div>
+    <div class="action-row"><button type="button" class="btn light small" id="samplePrev">Previous</button><span id="samplePage"></span><button type="button" class="btn light small" id="sampleNext">Next</button></div>
+   </div>
+  </section>
   <section id="internalRecords" hidden>
   <h2>Internal employee records</h2>
   <form id="create" class="card">

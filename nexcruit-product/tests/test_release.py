@@ -8,13 +8,14 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import server
+import database
 
 
 class ReleaseTest(unittest.TestCase):
     def test_role_workflow_and_restart(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
-            server, "DB", Path(directory) / "release.db"
-        ):
+            database, "SQLITE_PATH", Path(directory) / "release.db"
+        ), patch.object(database, "DATABASE_URL", ""):
             with TestClient(server.app, base_url="https://testserver") as client:
                 with patch.object(server, "HTTPS", True), patch.dict(
                     server.os.environ, {"NEXCRUIT_STAFF_KEY": "synthetic-enrollment-key"}

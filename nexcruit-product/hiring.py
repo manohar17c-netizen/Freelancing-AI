@@ -37,6 +37,40 @@ def field(data, key, limit):
     return value.strip()
 
 
+def add_sample_application(db, job, profile):
+    row = db.execute("SELECT id,summary FROM sample_profiles WHERE id=? AND kind='job seeker'", (profile,)).fetchone()
+    if not row:
+        return False
+    application = db.execute("""INSERT INTO applications(job,candidate,statement)
+        VALUES(?,?,?) ON CONFLICT(job,candidate) DO NOTHING RETURNING id""",
+        (job, 'sample:' + row[0], row[1])).fetchone()
+    if not application:
+        return False
+    db.execute("INSERT INTO application_reports(application,source) VALUES(?,?)", (application[0], "Fictional sample"))
+    return True
+
+
+def load_sample_round(db, owner):
+    claimed = db.execute("INSERT INTO sample_rounds(owner) VALUES(?) ON CONFLICT(owner) DO NOTHING RETURNING owner", (owner,)).fetchone()
+    if not claimed:
+        return False
+    rounds = [
+        ("Practice Data Engineer", "Build and maintain reliable analytics pipelines.",
+         "Make reporting data dependable.", "Deliver a documented daily data pipeline.",
+         "Python:5, SQL:5, Airflow:3, Spark:3, Data modeling:3", (21, 22, 23)),
+        ("Practice Recruiting Specialist", "Coordinate structured recruiting and onboarding.",
+         "Make hiring handoffs consistent.", "Document a repeatable hiring workflow.",
+         "Sourcing:4, Interviewing:5, ATS:4, Stakeholder communication:3, Onboarding:3", (61, 62, 63)),
+    ]
+    for title, description, mission, goal, skills, candidates in rounds:
+        job = db.execute("INSERT INTO jobs(owner,title,description) VALUES(?,?,?) RETURNING id",
+                         (owner, title, description)).fetchone()[0]
+        db.execute("INSERT INTO role_briefs VALUES(?,?,?,?)", (job, mission, goal, skills))
+        for candidate in candidates:
+            add_sample_application(db, job, f"candidate-{candidate:03}")
+    return True
+
+
 def hiring_action(db, owner, endpoint, data):
     role_row = db.execute("SELECT role FROM user_roles WHERE username=?", (owner,)).fetchone()
     if not role_row:
@@ -44,7 +78,19 @@ def hiring_action(db, owner, endpoint, data):
     role = role_row[0]
     job_id = data.get("job")
     application_id = data.get("id")
-    if endpoint == "publish" and role == "hiring expert":
+    if endpoint == "sample-library":
+        columns = ("id", "kind", "title", "level", "skills", "summary", "source_url")
+        rows = db.execute("SELECT id,kind,title,level,skills,summary,source_url FROM sample_profiles ORDER BY id").fetchall()
+        return 200, {"profiles": [dict(zip(columns, row)) for row in rows]}, None
+    if endpoint == "sample-round" and role == "hiring expert":
+        if not load_sample_round(db, owner):
+            return 409, {"error": "Your practice round has already been loaded."}, None
+    elif endpoint == "sample-add" and role == "hiring expert":
+        if not db.execute("SELECT 1 FROM jobs WHERE id=? AND owner=?", (job_id, owner)).fetchone():
+            return 404, {"error": "Choose one of your published jobs."}, None
+        if not add_sample_application(db, job_id, data.get("profile")):
+            return 409, {"error": "Sample profile unavailable or already added to this job."}, None
+    elif endpoint == "publish" and role == "hiring expert":
         criteria_from_text(optional(data, "skills", 500))
         job = db.execute("INSERT INTO jobs(owner,title,description) VALUES(?,?,?) RETURNING id",
                          (owner, field(data, "title", 120), field(data, "description", 2000)))
@@ -58,7 +104,7 @@ def hiring_action(db, owner, endpoint, data):
         resume = data.get("resume")
         if resume:
             if data.get("consent") is not True:
-                raise ValueError("Confirm the fictional-data notice.")
+                raise ValueError("Confirm you have permission to submit this resume.")
             statement = extract_resume(resume)
         else:
             statement = field(data, "statement", 1000)
@@ -131,6 +177,9 @@ def hiring_action(db, owner, endpoint, data):
     jobs = [dict(row) for row in db.execute(
         "SELECT id,title,description, goal FROM jobs LEFT JOIN role_briefs ON role_briefs.job=jobs.id ORDER BY id DESC"
     )] if role in ("job seeker", "interviewee") else []
+    if role == "hiring expert":
+        jobs = [dict(row) for row in db.execute(
+            "SELECT id,title,description FROM jobs WHERE owner=? ORDER BY id DESC", (owner,))]
     conditions = {
         "hiring expert": "j.owner=?",
         "interviewer": "a.interviewer=?",

@@ -16,6 +16,8 @@ function showStaffField() {
 auth.elements.role.addEventListener('change', showStaffField);
 showStaffField();
 const stages = ['Applied', 'Interview', 'Hired', 'Closed'];
+let workspaceRole = '', workspaceJobs = [], sampleProfiles = null, samplePage = 0;
+const samplesPerPage = 8;
 
 async function request(action, data) {
   const options = data ? {
@@ -78,6 +80,74 @@ function element(tag, text) {
   return node;
 }
 
+function renderSampleCards() {
+  if (!sampleProfiles) return;
+  const query = document.querySelector('#sampleSearch').value.trim().toLowerCase();
+  const kind = document.querySelector('#sampleKind').value;
+  const matches = sampleProfiles.filter(p => (!kind || p.kind === kind) &&
+    [p.title, p.level, p.skills, p.summary, p.id].join(' ').toLowerCase().includes(query));
+  const pages = Math.max(1, Math.ceil(matches.length / samplesPerPage));
+  samplePage = Math.min(samplePage, pages - 1);
+  const cards = matches.slice(samplePage * samplesPerPage, (samplePage + 1) * samplesPerPage).map(p => {
+    const card = element('article', '');
+    card.className = 'card';
+    card.append(element('h4', p.title + ' · ' + p.id), element('p', p.kind + ' · ' + p.level),
+      element('p', p.summary), element('p', 'Skills: ' + p.skills));
+    const source = element('a', 'Occupational reference (O*NET)');
+    source.href = p.source_url;
+    source.target = '_blank';
+    source.rel = 'noopener noreferrer';
+    card.append(source);
+    if (workspaceRole === 'hiring expert' && p.kind === 'job seeker' && workspaceJobs.length) {
+      const form = element('form', '');
+      const label = element('label', 'Add fictional applicant to a job');
+      label.className = 'field';
+      const select = document.createElement('select');
+      select.required = true;
+      select.append(...workspaceJobs.map(job => new Option(job.title, job.id)));
+      label.append(select);
+      const button = element('button', 'Add sample applicant');
+      button.className = 'btn small';
+      form.append(label, button);
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        run(async () => {
+          await request('sample-add', {job: Number(select.value), profile: p.id});
+          await loadWorkspace();
+          status.textContent = 'Fictional applicant added to the selected job.';
+        });
+      });
+      card.append(form);
+    }
+    return card;
+  });
+  document.querySelector('#sampleCards').replaceChildren(...(cards.length ? cards : [element('p', 'No matching profiles.')]));
+  document.querySelector('#samplePage').textContent = `${matches.length} profiles · Page ${samplePage + 1} of ${pages}`;
+  document.querySelector('#samplePrev').disabled = samplePage === 0;
+  document.querySelector('#sampleNext').disabled = samplePage >= pages - 1;
+}
+
+document.querySelector('#openSamples').addEventListener('click', () => run(async () => {
+  const browser = document.querySelector('#sampleBrowser');
+  if (!sampleProfiles) sampleProfiles = (await request('sample-library')).profiles;
+  browser.hidden = !browser.hidden;
+  document.querySelector('#openSamples').textContent = browser.hidden ? 'Browse sample profiles' : 'Hide sample profiles';
+  renderSampleCards();
+}));
+for (const id of ['sampleSearch', 'sampleKind']) {
+  document.querySelector('#' + id).addEventListener(id === 'sampleSearch' ? 'input' : 'change', () => {
+    samplePage = 0;
+    renderSampleCards();
+  });
+}
+document.querySelector('#samplePrev').addEventListener('click', () => { samplePage--; renderSampleCards(); });
+document.querySelector('#sampleNext').addEventListener('click', () => { samplePage++; renderSampleCards(); });
+document.querySelector('#loadRound').addEventListener('click', () => run(async () => {
+  await request('sample-round', {});
+  await loadWorkspace();
+  status.textContent = 'Practice round loaded with two jobs and six fictional applications.';
+}));
+
 function actionForm(action, buttonLabel, fields = [], fixed = {}) {
   const form = document.createElement('form');
   for (const [name, label, limit, type] of fields) {
@@ -119,6 +189,11 @@ function actionForm(action, buttonLabel, fields = [], fixed = {}) {
 }
 
 function renderHiring({role, jobs, applications}) {
+  workspaceRole = role;
+  workspaceJobs = jobs;
+  document.querySelector('#loadRound').hidden = role !== 'hiring expert';
+  document.querySelector('#roundNote').hidden = role !== 'hiring expert';
+  if (sampleProfiles) renderSampleCards();
   auth.hidden = true;
   workspace.hidden = false;
   const expert = role === 'hiring expert';
@@ -147,12 +222,12 @@ function renderHiring({role, jobs, applications}) {
       if (job.goal) card.append(element('p', '90-day goal: ' + job.goal));
       if (!applications.some(application => application.job === job.id)) {
         const application = actionForm('apply', 'Submit application', [], {job: job.id});
-        const upload = element('label', 'Fictional resume (PDF, DOCX or TXT, up to 2 MB)');
+        const upload = element('label', 'Resume (PDF, DOCX or TXT, up to 2 MB)');
         upload.className = 'field';
         const file = document.createElement('input');
         file.type = 'file'; file.name = 'resume'; file.accept = '.pdf,.docx,.txt'; file.required = true;
         upload.append(file);
-        const consent = element('label', ' I confirm this resume contains fictional data only.');
+        const consent = element('label', ' I own this resume or have permission to submit it for this demo.');
         consent.className = 'check-line';
         const check = document.createElement('input');
         check.type = 'checkbox'; check.name = 'consent'; check.required = true;
@@ -174,7 +249,9 @@ function renderHiring({role, jobs, applications}) {
     const {id, stage, slot, accepted, feedback} = application;
     const card = element('article', '');
     card.className = 'card';
-    card.append(element('h4', application.title), element('p', `${application.candidate} · ${stage}`),
+    const candidateName = application.candidate.startsWith('sample:') ?
+      'Fictional ' + application.candidate.slice(7).replace('-', ' ') : application.candidate;
+    card.append(element('h4', application.title), element('p', `${candidateName} · ${stage}`),
       element('p', application.statement));
     if (application.brief) {
       const {coverage, matched, gaps, questions, evidence, method} = application.brief;
@@ -211,7 +288,7 @@ function renderHiring({role, jobs, applications}) {
       if (application.ai_available) {
         const reviewForm = actionForm('review', 'Run AI-assisted review', [], {id});
         const provider = application.ai_provider === 'anthropic' ? 'Claude (Anthropic)' : 'OpenAI';
-        const notice = element('label', ' I agree to send this fictional resume text and role criteria to ' + provider + '.');
+        const notice = element('label', ' I have permission to send this resume text and role criteria to ' + provider + '.');
         notice.className = 'check-line';
         const consent = document.createElement('input');
         consent.type = 'checkbox'; consent.name = 'consent'; consent.required = true;
@@ -294,6 +371,11 @@ document.querySelector('#logout').addEventListener('click', () => run(async () =
   workspace.hidden = true;
   auth.hidden = false;
   document.querySelector('#records').replaceChildren();
+  sampleProfiles = null;
+  samplePage = 0;
+  document.querySelector('#sampleBrowser').hidden = true;
+  document.querySelector('#openSamples').textContent = 'Browse sample profiles';
+  document.querySelector('#sampleCards').replaceChildren();
 }));
 
 loadWorkspace().catch(() => {});

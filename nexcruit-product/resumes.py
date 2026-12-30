@@ -151,7 +151,7 @@ def ai_review(skills, statement, goal):
         "as an array of objects containing skill and quote. Use only listed skills and exact "
         "short quotes from the resume. Omit unsupported skills. Do not recommend hiring decisions. "
         "Also return questions as an array of three job-related interview questions.",
-        {"skills": criteria, "goal": goal, "fictional_resume": statement})
+        {"skills": criteria, "goal": goal, "resume_text": statement})
     try:
         evidence, seen = [], set()
         for item in review["evidence"]:
