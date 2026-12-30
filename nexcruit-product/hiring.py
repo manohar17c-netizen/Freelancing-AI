@@ -128,7 +128,7 @@ def hiring_action(db, owner, endpoint, data):
             db.execute("INSERT INTO ai_reviews VALUES(?,?) ON CONFLICT(application) DO UPDATE SET review=excluded.review",
                        (application_id, json.dumps(review)))
         else:
-            questions = ai_questions(build_brief(row[1] or "", row[0]), row[2] or "")
+            questions = ai_questions(build_brief(row[1] or "", row[0]), row[2] or "", row[1] or "")
         if endpoint == "questions":
             db.execute("""INSERT INTO application_reports(application,source,questions) VALUES(?, 'Typed statement', ?)
             ON CONFLICT(application) DO UPDATE SET questions=excluded.questions""",

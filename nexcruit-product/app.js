@@ -286,17 +286,21 @@ function renderHiring({role, jobs, applications}) {
         brief.append(questions, element('p', 'AI suggestions require human verification.'));
       }
       if (application.ai_available) {
-        const reviewForm = actionForm('review', 'Run AI-assisted review', [], {id});
-        const provider = application.ai_provider === 'anthropic' ? 'Claude (Anthropic)' : 'OpenAI';
-        const notice = element('label', ' I have permission to send this resume text and role criteria to ' + provider + '.');
-        notice.className = 'check-line';
-        const consent = document.createElement('input');
-        consent.type = 'checkbox'; consent.name = 'consent'; consent.required = true;
-        notice.prepend(consent);
-        reviewForm.prepend(notice);
-        brief.append(reviewForm);
+        const provider = {anthropic: 'Claude (Anthropic)', gemini: 'Gemini', openai: 'OpenAI'}[application.ai_provider];
+        if (application.ai_provider !== 'gemini') {
+          const reviewForm = actionForm('review', 'Run AI-assisted review', [], {id});
+          const notice = element('label', ' I have permission to send this resume text and role criteria to ' + provider + '.');
+          notice.className = 'check-line';
+          const consent = document.createElement('input');
+          consent.type = 'checkbox'; consent.name = 'consent'; consent.required = true;
+          notice.prepend(consent);
+          reviewForm.prepend(notice);
+          brief.append(reviewForm);
+        }
         brief.append(actionForm('questions', 'Generate AI interview questions', [], {id}));
-        brief.append(element('p', 'Sends the role goal and skill names to ' + provider + '.'));
+        brief.append(element('p', application.ai_provider === 'gemini' ?
+          'Sends only recognized generic role skills to Gemini. Resume text is kept out of this request.' :
+          'Sends the role goal and skill names to ' + provider + '.'));
       } else {
         brief.append(element('p', 'Standard questions shown. AI generation requires an API key.'));
       }

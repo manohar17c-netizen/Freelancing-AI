@@ -88,6 +88,12 @@ The product workspace at /product/ persists the connected application journey.
 Run the alignment checks with
 `.venv/bin/python -m unittest discover -s nexcruit-product/tests -p test_mvp_alignment.py`.
 
+## Gemini free-tier practice questions
+
+Create an API key in [Google AI Studio](https://aistudio.google.com/apikey) using a project eligible for the free tier. In the Render service's Environment settings, add `GEMINI_API_KEY` with the key and set `NEXCRUIT_AI_PROVIDER=gemini`. If `NEXCRUIT_AI_MODEL` is already set, change it to `gemini-3.1-flash-lite` or remove it to use the default. Save and deploy.
+
+Gemini mode generates interview questions from a fixed list of generic role skills. Resume text, candidate-derived gaps and free-text goals are never sent to Gemini. AI-assisted resume review is unavailable in this mode; local skill matching remains available. Use fictional, non-confidential demo data. Check [Google's terms](https://ai.google.dev/gemini-api/terms) and [pricing](https://ai.google.dev/gemini-api/docs/pricing) for eligibility and limits. The Blueprint defaults to Claude, so check the provider setting after applying a Blueprint update.
+
 ## Claude setup
 
 1. Sign in to the Claude Console at https://platform.claude.com/keys/api-keys

@@ -80,22 +80,26 @@ def build_brief(skills, statement):
 
 def ai_provider():
     return os.environ.get("NEXCRUIT_AI_PROVIDER") or (
-        "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "openai")
+        "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else
+        "gemini" if os.environ.get("GEMINI_API_KEY") else "openai")
 
 
 def ai_available():
     provider = ai_provider()
     return bool((provider == "anthropic" and os.environ.get("ANTHROPIC_API_KEY")) or
+                (provider == "gemini" and os.environ.get("GEMINI_API_KEY")) or
                 (provider == "openai" and os.environ.get("OPENAI_API_KEY")))
 
 
 def provider_error(error, provider):
-    name = "Claude" if provider == "anthropic" else "OpenAI"
+    name = {"anthropic": "Claude", "gemini": "Gemini", "openai": "OpenAI"}.get(provider, "AI provider")
     if error.code == 400:
         try:
             message = json.loads(error.read(8192)).get("error", {}).get("message", "").lower()
         except (ValueError, AttributeError, TypeError):
             message = ""
+        if provider == "gemini" and ("api key not valid" in message or "api_key_invalid" in message):
+            return "Gemini did not accept the API key (400). Check the app's Gemini API setting."
         if any(term in message for term in ("credit balance", "insufficient credit", "billing", "quota")):
             return f"{name} reports insufficient API credits or a billing limit. Check your provider's billing page."
         return f"{name} rejected the request format (400). Please contact the app administrator."
@@ -124,6 +128,12 @@ def generate_json(instruction, payload):
         url = "https://api.anthropic.com/v1/messages"
         headers = {"x-api-key": os.environ["ANTHROPIC_API_KEY"],
                    "anthropic-version": "2023-06-01", "Content-Type": "application/json"}
+    elif provider == "gemini":
+        body = {"systemInstruction": {"parts": [{"text": instruction + " Return only a JSON object."}]},
+                "contents": [{"role": "user", "parts": [{"text": json.dumps(payload)}]}],
+                "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 4096}}
+        url = "https://generativelanguage.googleapis.com/v1beta/models/" + (model or "gemini-3.1-flash-lite") + ":generateContent"
+        headers = {"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"}
     else:
         body = {"model": model or "gpt-4o-mini",
                 "messages": [{"role": "system", "content": instruction + " Return only a JSON object."},
@@ -138,6 +148,9 @@ def generate_json(instruction, payload):
             result = json.load(response)
         if provider == "anthropic":
             content = "".join(block["text"] for block in result["content"] if block["type"] == "text")
+        elif provider == "gemini":
+            content = "".join(part.get("text", "") for part in result["candidates"][0]["content"]["parts"]
+                              if not part.get("thought"))
         else:
             content = result["choices"][0]["message"]["content"]
         content = content.strip()
@@ -166,7 +179,23 @@ def validate_questions(questions):
     return questions
 
 
-def ai_questions(brief, goal):
+GENERIC_SKILLS = frozenset(s.lower() for s in (
+    "Python, SQL, FastAPI, PostgreSQL, Redis, JavaScript, React, TypeScript, CSS, Testing, Airflow, Spark, "
+    "Data modeling, Excel, Tableau, Statistics, Figma, Prototyping, User research, Accessibility, Design systems, "
+    "Playwright, Test planning, Roadmapping, Metrics, Prioritization, Stakeholder communication, Sourcing, "
+    "Interviewing, ATS, Onboarding, Survey design, Reporting, Java, Spring, Git, Communication, Problem solving"
+).split(", "))
+
+
+def ai_questions(brief, goal, skills=""):
+    if ai_provider() == "gemini":
+        # Free-tier requests contain only generic, recognized role skills.
+        # No resume text, candidate-derived gaps or free-text goals are sent.
+        topics = [skill for skill in criteria_from_text(skills) if skill in GENERIC_SKILLS][:5]
+        result = generate_json(
+            "Write three practical job-related interview questions about the supplied skills. "
+            "Return JSON with a questions array of strings.", {"role_skills": topics or ["communication", "problem solving"]})
+        return validate_questions(result.get("questions"))
     result = generate_json(
         "Write 3 job-related interview questions based on role criteria. Avoid personal attributes. "
         "Return JSON with a questions array of strings.",
@@ -175,6 +204,8 @@ def ai_questions(brief, goal):
 
 
 def ai_review(skills, statement, goal):
+    if ai_provider() == "gemini":
+        raise ValueError("Gemini free-tier mode supports role-based questions only. Resume text is not sent.")
     criteria = criteria_from_text(skills)
     if not criteria:
         raise ValueError("Define required skills before requesting an AI review.")

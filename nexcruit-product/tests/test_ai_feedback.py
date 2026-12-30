@@ -38,6 +38,24 @@ class AIFeedbackTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'unexpected response'):
                     resumes.generate_json('Test', {})
 
+    def test_gemini_uses_only_generic_role_skills(self):
+        env = {'NEXCRUIT_AI_PROVIDER': 'gemini', 'GEMINI_API_KEY': 'placeholder',
+               'NEXCRUIT_AI_MODEL': 'gemini-3.1-flash-lite'}
+        response = io.BytesIO(json.dumps({'candidates': [{'content': {'parts': [
+            {'text': '{"questions":["How would you use SQL?"]}'}]}}]}).encode())
+        with patch.dict(os.environ, env), patch('urllib.request.urlopen', return_value=response) as call:
+            questions = resumes.ai_questions({'gaps': ['personal detail'], 'matched': []},
+                                             'Confidential goal', 'SQL:5, Private project:2')
+            self.assertEqual(questions, ['How would you use SQL?'])
+            body = json.loads(call.call_args.args[0].data)
+            sent = json.dumps(body)
+            self.assertIn('sql', sent)
+            self.assertNotIn('personal detail', sent)
+            self.assertNotIn('Confidential goal', sent)
+            self.assertNotIn('Private project', sent)
+            with self.assertRaisesRegex(ValueError, 'Resume text is not sent'):
+                resumes.ai_review('SQL:5', 'private resume', '')
+
 
 if __name__ == '__main__':
     unittest.main()
