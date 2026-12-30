@@ -9,8 +9,10 @@ services:
     envVars:
       - key: NEXCRUIT_HTTPS
         value: "1"
-      - key: NEXCRUIT_DB
-        value: /tmp/nexcruit/workspace.sqlite3
+      - key: NEXCRUIT_REQUIRE_POSTGRES
+        value: "1"
+      - key: DATABASE_URL
+        sync: false
       - key: NEXCRUIT_AI_PROVIDER
         value: anthropic
       - key: NEXCRUIT_STAFF_KEY

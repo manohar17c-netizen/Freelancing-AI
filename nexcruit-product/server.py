@@ -4,9 +4,8 @@ import hmac
 import json
 import os
 import secrets
-import sqlite3
 import time
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -14,10 +13,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from hiring import ROLES, SCHEMA, hiring_action
-from resumes import MAX_FILE
+from database import connect, INTEGRITY_ERRORS
 
 ROOT = Path(__file__).resolve().parent
-DB = Path(os.environ.get("NEXCRUIT_DB", ROOT / "workspace.sqlite3"))
 HTTPS = os.environ.get("NEXCRUIT_HTTPS") == "1"
 STAGES = ("Applied", "Interview", "Hired", "Closed")
 SESSION_AGE = 8 * 60 * 60
@@ -31,22 +29,22 @@ FILES = {
 }
 
 
+SCHEMA_CORE = """
+CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt BLOB, digest BLOB);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT, expires BIGINT);
+CREATE TABLE IF NOT EXISTS records(
+    id INTEGER PRIMARY KEY, owner TEXT, role TEXT, reference TEXT,
+    stage TEXT DEFAULT 'Applied', onboarding INTEGER DEFAULT 0, checkin TEXT DEFAULT '',
+    UNIQUE(owner, reference)
+);
+CREATE TABLE IF NOT EXISTS auth_attempts(address TEXT PRIMARY KEY, "window" BIGINT, count INTEGER);
+"""
+
+
 @asynccontextmanager
 async def lifespan(_app):
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(DB)) as db:
-        db.execute("PRAGMA journal_mode=WAL")
-        db.executescript(SCHEMA)
-        db.executescript("""
-        CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt BLOB, digest BLOB);
-        CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT, expires INTEGER);
-        CREATE TABLE IF NOT EXISTS records(
-            id INTEGER PRIMARY KEY, owner TEXT, role TEXT, reference TEXT,
-            stage TEXT DEFAULT 'Applied', onboarding INTEGER DEFAULT 0, checkin TEXT DEFAULT '',
-            UNIQUE(owner, reference)
-        );
-        CREATE TABLE IF NOT EXISTS auth_attempts(address TEXT PRIMARY KEY, window INTEGER, count INTEGER);
-        """)
+    with connect() as db:
+        db.initialize(SCHEMA + SCHEMA_CORE)
     yield
 
 
@@ -64,7 +62,7 @@ async def security_headers(request, call_next):
 
 @app.get("/health")
 def health():
-    with closing(sqlite3.connect(DB)) as db:
+    with connect() as db:
         db.execute("SELECT 1 FROM users LIMIT 1").fetchone()
     return {"status": "ok"}
 
@@ -109,7 +107,7 @@ async def api(request: Request, endpoint: str):
         return JSONResponse({"error": str(exc) or "Check the submitted fields."}, status_code=400)
     except (AttributeError, TypeError, OverflowError):
         return JSONResponse({"error": "Check the submitted fields."}, status_code=400)
-    except sqlite3.IntegrityError:
+    except INTEGRITY_ERRORS:
         return JSONResponse({"error": "That record already exists."}, status_code=409)
     response = JSONResponse(result, status_code=status, headers={"Cache-Control": "no-store"})
     if cookie is not None:
@@ -119,16 +117,16 @@ async def api(request: Request, endpoint: str):
 
 
 def transact(endpoint, data, token, address):
-    with closing(sqlite3.connect(DB)) as db, db:
+    with connect() as db:
         return action(db, endpoint, data, token, address)
 
 
 def allow_attempt(db, address):
     window = int(time.time()) // 900
-    db.execute("DELETE FROM auth_attempts WHERE window < ?", (window,))
+    db.execute('DELETE FROM auth_attempts WHERE "window" < ?', (window,))
     count = db.execute("""
         INSERT INTO auth_attempts VALUES (?, ?, 1)
-        ON CONFLICT(address) DO UPDATE SET count=count+1
+        ON CONFLICT(address) DO UPDATE SET count=auth_attempts.count+1
         RETURNING count
         """, (address, window)).fetchone()[0]
     return count <= 30
@@ -210,7 +208,6 @@ def action(db, endpoint, data, token, address):
                        (data["id"], checkin))
     elif endpoint != "records":
         return 404, {"error": "Unknown endpoint."}, None
-    db.row_factory = sqlite3.Row
     records = db.execute(
         """SELECT r.id,r.role,r.reference,r.stage,r.onboarding,r.checkin,b.goal,b.skills
         FROM records r LEFT JOIN applications a ON r.reference='application-' || a.id
@@ -219,7 +216,7 @@ def action(db, endpoint, data, token, address):
     for record in records:
         item = dict(record)
         item["history"] = [dict(row) for row in db.execute(
-            "SELECT feedback,created_at FROM performance_checkins WHERE record=? ORDER BY rowid DESC", (record["id"],)
+            "SELECT feedback,CAST(created_at AS TEXT) AS created_at FROM performance_checkins WHERE record=? ORDER BY created_at DESC", (record["id"],)
         )]
         payload.append(item)
     return 200, {"username": owner, "records": payload}, None

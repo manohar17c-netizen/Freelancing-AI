@@ -31,6 +31,7 @@ class MVPAlignmentTests(unittest.TestCase):
 
     def test_recruitment_journey(self):
         db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
         self.addCleanup(db.close)
         db.executescript(SCHEMA + """
           CREATE TABLE records(owner TEXT,role TEXT,reference TEXT,stage TEXT);

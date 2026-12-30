@@ -2,7 +2,6 @@
 
 import os
 from resumes import extract_resume, build_brief, criteria_from_text, ai_questions, ai_review, ai_available, ai_provider
-from sqlite3 import Row
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_roles(username TEXT PRIMARY KEY, role TEXT NOT NULL);
@@ -47,10 +46,10 @@ def hiring_action(db, owner, endpoint, data):
     application_id = data.get("id")
     if endpoint == "publish" and role == "hiring expert":
         criteria_from_text(optional(data, "skills", 500))
-        job = db.execute("INSERT INTO jobs(owner,title,description) VALUES(?,?,?)",
+        job = db.execute("INSERT INTO jobs(owner,title,description) VALUES(?,?,?) RETURNING id",
                          (owner, field(data, "title", 120), field(data, "description", 2000)))
         db.execute("INSERT INTO role_briefs VALUES(?,?,?,?)", (
-            job.lastrowid, optional(data, "mission", 1000), optional(data, "goal", 500),
+            job.fetchone()[0], optional(data, "mission", 1000), optional(data, "goal", 500),
             optional(data, "skills", 500),
         ))
     elif endpoint == "apply" and role in ("job seeker", "interviewee"):
@@ -63,10 +62,10 @@ def hiring_action(db, owner, endpoint, data):
             statement = extract_resume(resume)
         else:
             statement = field(data, "statement", 1000)
-        application = db.execute("INSERT INTO applications(job,candidate,statement) VALUES(?,?,?)",
+        application = db.execute("INSERT INTO applications(job,candidate,statement) VALUES(?,?,?) RETURNING id",
                                  (job_id, owner, statement))
         db.execute("INSERT INTO application_reports(application,source) VALUES(?,?)",
-                   (application.lastrowid, "Resume text" if resume else "Typed statement"))
+                   (application.fetchone()[0], "Resume text" if resume else "Typed statement"))
     elif endpoint in ("questions", "review") and role in ("hiring expert", "interviewer"):
         import json
         condition = "j.owner=?" if role == "hiring expert" else "a.interviewer=?"
@@ -129,7 +128,6 @@ def hiring_action(db, owner, endpoint, data):
     elif endpoint != "hiring":
         return 403, {"error": "Your role cannot perform this action."}, None
 
-    db.row_factory = Row
     jobs = [dict(row) for row in db.execute(
         "SELECT id,title,description, goal FROM jobs LEFT JOIN role_briefs ON role_briefs.job=jobs.id ORDER BY id DESC"
     )] if role in ("job seeker", "interviewee") else []
@@ -157,8 +155,9 @@ def hiring_action(db, owner, endpoint, data):
         else:
             application["brief"] = build_brief(skills, application["statement"])
             import json
-            generated = application.pop("ai_review")
-            application.pop("ai_questions")
+            review = application.pop("ai_review")
+            application["ai_review"] = json.loads(review) if review else None
+            generated = application.pop("ai_questions")
             if generated:
                 application["brief"]["questions"] = json.loads(generated)
                 application["brief"]["method"] = "Weighted keyword evidence · AI-generated questions"
